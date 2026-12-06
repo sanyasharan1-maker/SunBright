@@ -1,0 +1,23 @@
+# Build artifacts
+*.exe
+*.dll
+*.pdb
+*.obj
+bin/
+obj/
+
+# Local runtime config, logs & backups
+config.ini
+*.log
+*_out.txt
+diag_*.txt
+SunBright_diag_*.txt
+_backup/
+shorts/
+
+# IDE & OS junk
+.vs/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
