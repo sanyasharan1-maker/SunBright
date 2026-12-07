@@ -79,10 +79,12 @@ namespace SunBright
 
         private System.Windows.Forms.Timer _scheduleTimer;
         private System.Windows.Forms.Timer _wakeApplyTimer;
+        private System.Windows.Forms.Timer _postVerifyTimer;
 
         private IntPtr _powerNotifyHandle = IntPtr.Zero;
         private bool _suppressSliderEvents;
         private DateTime _lastDeactivateUtc = DateTime.MinValue;
+        private DateTime _wakeTargetUtc = DateTime.MinValue;
         private bool _modalOpen;
         private bool _isDisplayOff;
         private int _wakeRetryLeft;
@@ -149,6 +151,9 @@ namespace SunBright
 
             _wakeApplyTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _wakeApplyTimer.Tick += OnWakeApplyTimerTick;
+
+            _postVerifyTimer = new System.Windows.Forms.Timer { Interval = 6000 };
+            _postVerifyTimer.Tick += OnPostVerifyTimerTick;
 
             Application.AddMessageFilter(this);
 
@@ -846,6 +851,7 @@ namespace SunBright
                 UpdateScheduleLabel();
 
             UpdateTrayTooltip();
+            SchedulePostVerify(6000);
         }
 
         private void RescanFromMonitor()
@@ -916,7 +922,7 @@ namespace SunBright
                     if (!_isDisplayOff || forceApply)
                     {
                         m.LastAppliedScheduleBrightness = target;
-                        _ddc.EnqueueBrightness(m.MonitorId, target);
+                        _ddc.EnqueueBrightness(m.MonitorId, target, true);
                         anyApplied = true;
                     }
                 }
@@ -1397,7 +1403,7 @@ namespace SunBright
             else if (m.Msg == WM_DISPLAYCHANGE)
             {
                 AddLog(Lang.S("Событие WM_DISPLAYCHANGE: переконфигурация дисплеев.", "Display event: WM_DISPLAYCHANGE topology changed."));
-                ScheduleWakeReapply(1200, true);
+                ScheduleWakeReapply(2000, true);
             }
             else if (m.Msg == WM_SETTINGCHANGE && m.LParam != IntPtr.Zero)
             {
@@ -1451,7 +1457,7 @@ namespace SunBright
         private void OnDisplaySettingsChanged(object sender, EventArgs e)
         {
             AddLog("DisplaySettingsChanged.");
-            ScheduleWakeReapply(1200, true);
+            ScheduleWakeReapply(2000, true);
         }
 
         private void ScheduleWakeReapply(int delayMs, bool resetRetries)
@@ -1461,18 +1467,58 @@ namespace SunBright
             {
                 BeginInvoke((Action)delegate
                 {
-                    if (resetRetries) _wakeRetryLeft = 1;
-                    _wakeApplyTimer.Stop();
-                    _wakeApplyTimer.Interval = delayMs;
-                    _wakeApplyTimer.Start();
+                    if (resetRetries) _wakeRetryLeft = 2;
+                    DateTime candidate = DateTime.UtcNow.AddMilliseconds(delayMs);
+                    if (!_wakeApplyTimer.Enabled || candidate > _wakeTargetUtc)
+                    {
+                        _wakeTargetUtc = candidate;
+                        _wakeApplyTimer.Stop();
+                        _wakeApplyTimer.Interval = delayMs;
+                        _wakeApplyTimer.Start();
+                    }
                 });
             }
             catch { }
         }
 
+        private void SchedulePostVerify(int delayMs)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    _postVerifyTimer.Stop();
+                    _postVerifyTimer.Interval = delayMs;
+                    _postVerifyTimer.Start();
+                });
+            }
+            catch { }
+        }
+
+        private void OnPostVerifyTimerTick(object sender, EventArgs e)
+        {
+            _postVerifyTimer.Stop();
+            if (_isDisplayOff || _monitors.Count == 0) return;
+
+            SchedulePoint nextPt;
+            int schedTarget = _config.ScheduleEnabled
+                ? ScheduleCalculator.ComputeTargetBrightness(_config, DateTime.Now, out nextPt)
+                : -1;
+
+            foreach (var m in _monitors)
+            {
+                int expected = (_config.ScheduleEnabled && !m.ManualOverride && schedTarget >= 0)
+                    ? schedTarget
+                    : m.Brightness;
+                _ddc.EnqueueVerifyBrightness(m.MonitorId, expected);
+            }
+        }
+
         private void OnWakeApplyTimerTick(object sender, EventArgs e)
         {
             _wakeApplyTimer.Stop();
+            _wakeTargetUtc = DateTime.MinValue;
 
             // Пересканируем топологию (на случай подключения/отключения второго монитора)
             var prevStates = new Dictionary<string, MonitorEntry>(StringComparer.OrdinalIgnoreCase);
@@ -1511,7 +1557,7 @@ namespace SunBright
             else
             {
                 foreach (var m in _monitors)
-                    _ddc.EnqueueBrightness(m.MonitorId, m.Brightness);
+                    _ddc.EnqueueBrightness(m.MonitorId, m.Brightness, true);
             }
 
             foreach (var m in _monitors)
@@ -1519,6 +1565,7 @@ namespace SunBright
 
             SyncSlidersFromSelectedTarget();
             UpdateTrayTooltip();
+            SchedulePostVerify(6000);
         }
 
         private void AddLog(string msg)
@@ -1610,6 +1657,7 @@ namespace SunBright
                 }
                 if (_scheduleTimer != null) _scheduleTimer.Dispose();
                 if (_wakeApplyTimer != null) _wakeApplyTimer.Dispose();
+                if (_postVerifyTimer != null) _postVerifyTimer.Dispose();
                 if (_trayIcon != null) _trayIcon.Dispose();
                 if (_trayMenu != null) _trayMenu.Dispose();
                 if (_generatedIcon != null)

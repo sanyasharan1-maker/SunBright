@@ -1,6 +1,6 @@
 # SunBright
 
-Лёгкая нативная утилита в трее Windows (`~108 KB`, один `.exe` + классический установщик `SunBrightSetup.exe` `~156 KB`) для управления яркостью и контрастностью мониторов по **DDC/CI**, программной видео-гаммой и **плавного расписания яркости по времени суток** — без раздутых комбайнов, лишнего расхода памяти и отвалов на китайских скалерах.
+Лёгкая нативная утилита в трее Windows (`~110 KB`, один `.exe` + классический установщик `SunBrightSetup.exe` `~158 KB`) для управления яркостью и контрастностью мониторов по **DDC/CI**, программной видео-гаммой и **плавного расписания яркости по времени суток** — без раздутых комбайнов, лишнего расхода памяти и отвалов на китайских скалерах.
 
 [Русский](#русский) | [English](#english) | [Скачать / Download (v1.0.0)](https://github.com/sanyasharan1-maker/SunBright/releases/latest)
 
@@ -24,7 +24,7 @@
 ### Что сделано в SunBright
 Никаких комбайнов и лишнего веса — только то, что реально нужно каждый день, и железобетонная работа с DDC/CI:
 
-- **Минимальный вес и нулевые зависимости:** один нативный `.exe` размером `~108 KB` (`110 080` байт) на встроенном в Windows 10/11 `.NET Framework 4.x`, плюс нативный установщик **`SunBrightSetup.exe`** (`~156 KB`, ставит в `Program Files\SunBright`, создаёт ярлыки, автозапуск и регистрирует штатное удаление в Windows; при установке `config.ini` хранится в `%AppData%\SunBright`, а при переносном запуске — рядом с `.exe`). Без Electron и фоновых служб; при открытом окне занимает ~39–45 МБ RAM, а свернувшись в трей в фоне сжимается до ~5 МБ.
+- **Минимальный вес и нулевые зависимости:** один нативный `.exe` размером `~110 KB` (`112 640` байт) на встроенном в Windows 10/11 `.NET Framework 4.x`, плюс нативный установщик **`SunBrightSetup.exe`** (`~158 KB`, ставит в `Program Files\SunBright`, создаёт ярлыки, автозапуск и регистрирует штатное удаление в Windows; при установке `config.ini` хранится в `%AppData%\SunBright`, а при переносном запуске — рядом с `.exe`). Без Electron и фоновых служб; при открытом окне занимает ~39–45 МБ RAM, а свернувшись в трей в фоне сжимается до ~5 МБ.
 - **Тема Windows и аккуратный дизайн Win 11:** автоматически подтягивает светлую или тёмную тему из настроек Windows (`AppsUseLightTheme` + смена на лету без перезапуска), с ручным переключением в Настройках; нативное DWM-скругление углов окна (`DWMWA_WINDOW_CORNER_PREFERENCE`), гладкие скруглённые кнопки, карточки, кастомные круглые ползунки в стиле микшера Windows 11 и меню трея.
 - **Управление в один клик и сразу колесом мыши:**
   - Кликнул по иконке возле часов → открылась компактная панелька → **сразу крутишь колесо мыши** (даже не двигая курсор со значка трея) и регулируешь **Яркость** с шагом `5%`.
@@ -98,7 +98,7 @@ Instead of dumb timer-based app-restart hacks, we captured raw DDC/CI traffic (`
 ### What SunBright Delivers
 No bloat, no heavy frameworks — just fast, reliable daily control engineered around real DDC/CI hardware quirks:
 
-- **Tiny native footprint:** single `~108 KB` (`110,080` bytes) executable built on the built-in Windows 10/11 `.NET Framework 4.x`, plus a native **`SunBrightSetup.exe`** installer (`~156 KB`, installs to `Program Files\SunBright`, adds shortcuts, autostart, and Windows Apps & Features uninstaller; stores `config.ini` in `%AppData%\SunBright` when installed, or next to the `.exe` in portable mode). No Electron or background services (~39–45 MB RAM when open, trims down to ~5 MB working set when idle in the tray).
+- **Tiny native footprint:** single `~110 KB` (`112,640` bytes) executable built on the built-in Windows 10/11 `.NET Framework 4.x`, plus a native **`SunBrightSetup.exe`** installer (`~158 KB`, installs to `Program Files\SunBright`, adds shortcuts, autostart, and Windows Apps & Features uninstaller; stores `config.ini` in `%AppData%\SunBright` when installed, or next to the `.exe` in portable mode). No Electron or background services (~39–45 MB RAM when open, trims down to ~5 MB working set when idle in the tray).
 - **Windows Theme & Win 11 Rounded UI:** automatically adapts to Windows Light or Dark mode (`AppsUseLightTheme`, switching live on theme change) with manual override in Settings; native DWM rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE`), anti-aliased rounded buttons, cards, Windows 11-style round sliders, and tray context menu.
 - **One-click popup + instant mouse-wheel control:**
   - Click the tray icon and **immediately scroll the mouse wheel** (even without moving the cursor off the tray icon) to adjust **Brightness** (`5%` step).
