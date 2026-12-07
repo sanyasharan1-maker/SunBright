@@ -2,7 +2,7 @@
 
 Лёгкая нативная утилита в трее Windows (`~110 KB`, один `.exe` + классический установщик `SunBrightSetup.exe` `~158 KB`) для управления яркостью и контрастностью мониторов по **DDC/CI**, программной видео-гаммой и **плавного расписания яркости по времени суток** — без раздутых комбайнов, лишнего расхода памяти и отвалов на китайских скалерах.
 
-[Русский](#русский) | [English](#english) | [Скачать / Download (v1.0.0)](https://github.com/sanyasharan1-maker/SunBright/releases/latest)
+[Русский](#русский) | [English](#english) | [Скачать / Download (Pre-release)](https://github.com/sanyasharan1-maker/SunBright/releases)
 
 ---
 
@@ -47,9 +47,9 @@
 - **Язык интерфейса (RU / EN):** автоматически подхватывает язык системы Windows (для русской Windows — русский, для всех остальных — английский), при желании язык переключается на лету в «Настройках».
 
 ### Скачать и установить
-Готовые сборки доступны в разделе **[GitHub Releases (v1.0.0)](https://github.com/sanyasharan1-maker/SunBright/releases/latest)**:
-- **[SunBrightSetup.exe](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.0/SunBrightSetup.exe)** — классический установщик (ставит в `Program Files\SunBright`, создаёт ярлыки, автозапуск и штатное удаление в Windows).
-- **[SunBright.exe](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.0/SunBright.exe)** — переносная (portable) версия в одном файле.
+Готовые тестовые сборки (`Pre-release`, пока проверены только на мониторе автора `Titan Army P27H2G`) доступны в разделе **[GitHub Releases](https://github.com/sanyasharan1-maker/SunBright/releases)**:
+- **[SunBrightSetup.exe (v1.0.1-test)](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.1-test/SunBrightSetup.exe)** — классический установщик (ставит в `Program Files\SunBright`, создаёт ярлыки, автозапуск и штатное удаление в Windows).
+- **[SunBright.exe (v1.0.1-test)](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.1-test/SunBright.exe)** — переносная (portable) версия в одном файле.
 
 ### Сборка из исходников
 Никаких сторонних SDK — `build.bat` использует `csc.exe` из штатного `.NET Framework 4.x`, который уже есть в Windows, и собирает сразу оба файла (`SunBright.exe` и `SunBrightSetup.exe`):
@@ -121,9 +121,9 @@ No bloat, no heavy frameworks — just fast, reliable daily control engineered a
 - **Automatic UI language (RU / EN):** detects Windows display language automatically (Russian on Russian Windows, English everywhere else), with a manual override in Settings applied on the fly.
 
 ### Download & Install
-Pre-built binaries are available on **[GitHub Releases (v1.0.0)](https://github.com/sanyasharan1-maker/SunBright/releases/latest)**:
-- **[SunBrightSetup.exe](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.0/SunBrightSetup.exe)** — classic Windows installer (installs to `Program Files\SunBright`, adds shortcuts, autostart, and standard Windows uninstaller).
-- **[SunBright.exe](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.0/SunBright.exe)** — standalone portable executable.
+Pre-built test releases (`Pre-release`, currently verified only on the author's `Titan Army P27H2G` display) are available on **[GitHub Releases](https://github.com/sanyasharan1-maker/SunBright/releases)**:
+- **[SunBrightSetup.exe (v1.0.1-test)](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.1-test/SunBrightSetup.exe)** — classic Windows installer (installs to `Program Files\SunBright`, adds shortcuts, autostart, and standard Windows uninstaller).
+- **[SunBright.exe (v1.0.1-test)](https://github.com/sanyasharan1-maker/SunBright/releases/download/v1.0.1-test/SunBright.exe)** — standalone portable executable.
 
 ### Building from Source
 No external SDKs required — `build.bat` uses the built-in Windows `.NET Framework 4.x` `csc.exe` and compiles both `SunBright.exe` and `SunBrightSetup.exe`:
