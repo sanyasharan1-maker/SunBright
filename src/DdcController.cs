@@ -41,7 +41,7 @@ namespace SunBright
         public const byte VcpBrightness = 0x10;
         public const byte VcpContrast = 0x12;
 
-        private const int MinCommandIntervalMs = 75;
+        private const int MinCommandIntervalMs = 110;
         private const int MaxRetries = 4;
         private static readonly int[] RetryDelaysMs = new int[] { 200, 450, 900 };
 
@@ -50,16 +50,23 @@ namespace SunBright
             public int? Brightness;
             public bool VerifyBrightness;
             public int? Contrast;
+            public bool VerifyContrast;
             public int? ExpectedBrightness;
+            public int? ExpectedContrast;
+            public DateTime BrightnessVerifyAfterUtc;
+            public DateTime ContrastVerifyAfterUtc;
         }
 
         private readonly object _sync = new object();
+        private readonly object _busLock = new object();
         private readonly AutoResetEvent _signal = new AutoResetEvent(false);
         private readonly Thread _worker;
         private volatile bool _disposed;
 
         private readonly Dictionary<string, PendingTarget> _pendingByMonitor = new Dictionary<string, PendingTarget>();
         private readonly Dictionary<string, DateTime> _lastBusTickByMonitor = new Dictionary<string, DateTime>();
+        private readonly Dictionary<string, DateTime> _lastFlushUtcByMonitor = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, uint> _vcpMaxByKey = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, bool> _lastOkByMonitor = new Dictionary<string, bool>();
         private readonly Dictionary<string, string> _lastErrByMonitor = new Dictionary<string, string>();
 
@@ -99,8 +106,16 @@ namespace SunBright
                     _pendingByMonitor[monitorId] = pt;
                 }
                 pt.Brightness = value;
-                if (verify) pt.VerifyBrightness = true;
-                pt.ExpectedBrightness = null;
+                if (verify)
+                {
+                    pt.VerifyBrightness = true;
+                    pt.ExpectedBrightness = null;
+                }
+                else
+                {
+                    pt.ExpectedBrightness = value;
+                    pt.BrightnessVerifyAfterUtc = DateTime.UtcNow.AddMilliseconds(300);
+                }
             }
             _signal.Set();
         }
@@ -118,12 +133,36 @@ namespace SunBright
                     _pendingByMonitor[monitorId] = pt;
                 }
                 if (!pt.Brightness.HasValue)
+                {
                     pt.ExpectedBrightness = expectedValue;
+                    pt.BrightnessVerifyAfterUtc = DateTime.MinValue;
+                }
             }
             _signal.Set();
         }
 
-        public void EnqueueContrast(string monitorId, int value)
+        public void EnqueueVerifyContrast(string monitorId, int expectedValue)
+        {
+            if (string.IsNullOrEmpty(monitorId)) return;
+            expectedValue = Clamp(expectedValue, 0, 100);
+            lock (_sync)
+            {
+                PendingTarget pt;
+                if (!_pendingByMonitor.TryGetValue(monitorId, out pt))
+                {
+                    pt = new PendingTarget();
+                    _pendingByMonitor[monitorId] = pt;
+                }
+                if (!pt.Contrast.HasValue)
+                {
+                    pt.ExpectedContrast = expectedValue;
+                    pt.ContrastVerifyAfterUtc = DateTime.MinValue;
+                }
+            }
+            _signal.Set();
+        }
+
+        public void EnqueueContrast(string monitorId, int value, bool verify = false)
         {
             if (string.IsNullOrEmpty(monitorId)) return;
             value = Clamp(value, 0, 100);
@@ -136,6 +175,16 @@ namespace SunBright
                     _pendingByMonitor[monitorId] = pt;
                 }
                 pt.Contrast = value;
+                if (verify)
+                {
+                    pt.VerifyContrast = true;
+                    pt.ExpectedContrast = null;
+                }
+                else
+                {
+                    pt.ExpectedContrast = value;
+                    pt.ContrastVerifyAfterUtc = DateTime.UtcNow.AddMilliseconds(280);
+                }
             }
             _signal.Set();
         }
@@ -233,9 +282,40 @@ namespace SunBright
             return rawList;
         }
 
+        private void RecordVcpMax(string monitorId, byte code, uint max)
+        {
+            if (max < 10 || max > 10000) return;
+            string key = monitorId + ":" + code;
+            lock (_sync)
+            {
+                _vcpMaxByKey[key] = max;
+            }
+        }
+
+        private uint PercentToRaw(string monitorId, byte code, int percent)
+        {
+            percent = Clamp(percent, 0, 100);
+            uint max = 100;
+            string key = monitorId + ":" + code;
+            lock (_sync)
+            {
+                uint stored;
+                if (_vcpMaxByKey.TryGetValue(key, out stored) && stored >= 10)
+                    max = stored;
+            }
+            if (max == 100) return (uint)percent;
+            return (uint)Math.Round(percent * (double)max / 100.0);
+        }
+
+        private static int RawToPercent(uint cur, uint max)
+        {
+            if (max == 0 || max == 100) return Clamp((int)cur, 0, 100);
+            return Clamp((int)Math.Round(cur * 100.0 / max), 0, 100);
+        }
+
         public List<MonitorSnapshot> ReadAllSnapshots()
         {
-            lock (_sync)
+            lock (_busLock)
             {
                 var devices = DiscoverMonitors();
                 var result = new List<MonitorSnapshot>(devices.Count);
@@ -262,7 +342,8 @@ namespace SunBright
                             RespectBusPause(dev.Id);
                             if (GetVCPFeatureAndVCPFeatureReply(hPhys, VcpBrightness, out pvct, out cur, out max))
                             {
-                                snap.Brightness = (int)cur;
+                                RecordVcpMax(dev.Id, VcpBrightness, max);
+                                snap.Brightness = RawToPercent(cur, max);
                                 snap.Connected = true;
                             }
                             else
@@ -274,7 +355,8 @@ namespace SunBright
                             RespectBusPause(dev.Id);
                             if (GetVCPFeatureAndVCPFeatureReply(hPhys, VcpContrast, out pvct, out cur, out max))
                             {
-                                snap.Contrast = (int)cur;
+                                RecordVcpMax(dev.Id, VcpContrast, max);
+                                snap.Contrast = RawToPercent(cur, max);
                                 snap.Connected = true;
                             }
                             else if (string.IsNullOrEmpty(snap.LastError))
@@ -301,17 +383,21 @@ namespace SunBright
         {
             while (!_disposed)
             {
-                _signal.WaitOne(250);
+                _signal.WaitOne(100);
                 if (_disposed) break;
 
                 while (!_disposed)
                 {
                     string nextMonitorId = null;
+                    DateTime nowUtc = DateTime.UtcNow;
                     lock (_sync)
                     {
                         foreach (var kv in _pendingByMonitor)
                         {
-                            if (kv.Value.Brightness.HasValue || kv.Value.Contrast.HasValue || kv.Value.ExpectedBrightness.HasValue)
+                            var v = kv.Value;
+                            bool readyVerifyB = v.ExpectedBrightness.HasValue && nowUtc >= v.BrightnessVerifyAfterUtc;
+                            bool readyVerifyC = v.ExpectedContrast.HasValue && nowUtc >= v.ContrastVerifyAfterUtc;
+                            if (v.Brightness.HasValue || v.Contrast.HasValue || readyVerifyB || readyVerifyC)
                             {
                                 nextMonitorId = kv.Key;
                                 break;
@@ -323,12 +409,15 @@ namespace SunBright
                         break;
 
                     // Склейка быстрых сдвигов ползунка (debounce)
-                    Thread.Sleep(55);
+                    Thread.Sleep(70);
 
                     int? targetB = null;
                     bool verifyB = false;
                     int? targetC = null;
+                    bool verifyC = false;
                     int? expectedB = null;
+                    int? expectedC = null;
+                    nowUtc = DateTime.UtcNow;
                     lock (_sync)
                     {
                         PendingTarget pt;
@@ -337,11 +426,22 @@ namespace SunBright
                             targetB = pt.Brightness;
                             verifyB = pt.VerifyBrightness;
                             targetC = pt.Contrast;
-                            expectedB = pt.ExpectedBrightness;
+                            verifyC = pt.VerifyContrast;
                             pt.Brightness = null;
                             pt.VerifyBrightness = false;
                             pt.Contrast = null;
-                            pt.ExpectedBrightness = null;
+                            pt.VerifyContrast = false;
+
+                            if (!targetB.HasValue && pt.ExpectedBrightness.HasValue && nowUtc >= pt.BrightnessVerifyAfterUtc)
+                            {
+                                expectedB = pt.ExpectedBrightness;
+                                pt.ExpectedBrightness = null;
+                            }
+                            if (!targetC.HasValue && pt.ExpectedContrast.HasValue && nowUtc >= pt.ContrastVerifyAfterUtc)
+                            {
+                                expectedC = pt.ExpectedContrast;
+                                pt.ExpectedContrast = null;
+                            }
                         }
                     }
 
@@ -357,7 +457,21 @@ namespace SunBright
                                 pt.Brightness = null;
                                 pt.VerifyBrightness = false;
                             }
-                            ExecuteSetVcpWithRetry(nextMonitorId, VcpBrightness, (uint)targetB.Value, verifyB);
+                        }
+
+                        lock (_busLock)
+                        {
+                            ExecuteSetVcpWithRetry(nextMonitorId, VcpBrightness, targetB.Value, verifyB);
+                        }
+
+                        if (!verifyB)
+                        {
+                            lock (_sync)
+                            {
+                                PendingTarget pt;
+                                if (_pendingByMonitor.TryGetValue(nextMonitorId, out pt) && pt.ExpectedBrightness.HasValue)
+                                    pt.BrightnessVerifyAfterUtc = DateTime.UtcNow.AddMilliseconds(300);
+                            }
                         }
                     }
 
@@ -369,89 +483,210 @@ namespace SunBright
                             if (_pendingByMonitor.TryGetValue(nextMonitorId, out pt) && pt.Contrast.HasValue)
                             {
                                 targetC = pt.Contrast;
+                                verifyC = verifyC || pt.VerifyContrast;
                                 pt.Contrast = null;
+                                pt.VerifyContrast = false;
                             }
-                            ExecuteSetVcpWithRetry(nextMonitorId, VcpContrast, (uint)targetC.Value, false);
+                        }
+
+                        lock (_busLock)
+                        {
+                            ExecuteSetVcpWithRetry(nextMonitorId, VcpContrast, targetC.Value, verifyC);
+                        }
+
+                        if (!verifyC)
+                        {
+                            lock (_sync)
+                            {
+                                PendingTarget pt;
+                                if (_pendingByMonitor.TryGetValue(nextMonitorId, out pt) && pt.ExpectedContrast.HasValue)
+                                    pt.ContrastVerifyAfterUtc = DateTime.UtcNow.AddMilliseconds(280);
+                            }
                         }
                     }
 
                     if (!targetB.HasValue && expectedB.HasValue)
                     {
-                        lock (_sync)
+                        lock (_busLock)
                         {
-                            VerifyAndRepairBrightness(nextMonitorId, expectedB.Value);
+                            VerifyAndRepairVcp(nextMonitorId, VcpBrightness, expectedB.Value);
+                        }
+                    }
+
+                    if (!targetC.HasValue && expectedC.HasValue)
+                    {
+                        lock (_busLock)
+                        {
+                            VerifyAndRepairVcp(nextMonitorId, VcpContrast, expectedC.Value);
                         }
                     }
                 }
             }
         }
 
-        private void VerifyAndRepairBrightness(string monitorId, int expected)
+        private static bool IsDdcProtocolError(int err)
         {
-            int actual = -1;
+            return err == unchecked((int)0xC0262589) ||
+                   err == unchecked((int)0xC026258B) ||
+                   err == unchecked((int)0xC026258A);
+        }
+
+        private void TryFlushDdcBuffer(string monitorId)
+        {
+            DateTime now = DateTime.UtcNow;
+            DateTime lastFlush;
+            if (_lastFlushUtcByMonitor.TryGetValue(monitorId, out lastFlush) && (now - lastFlush).TotalMilliseconds < 2000)
+                return;
+            _lastFlushUtcByMonitor[monitorId] = now;
+
+            try
+            {
+                WithFreshMonitorById(monitorId, hPhys =>
+                {
+                    uint dummyLen;
+                    GetCapabilitiesStringLength(hPhys, out dummyLen);
+                    MarkBusTransaction(monitorId);
+                });
+                Thread.Sleep(150);
+            }
+            catch { }
+        }
+
+        private void VerifyAndRepairVcp(string monitorId, byte code, int expectedPercent)
+        {
+            int actualPercent = -1;
+            bool readOk = false;
+            int readErr = 0;
             try
             {
                 WithFreshMonitorById(monitorId, hPhys =>
                 {
                     RespectBusPause(monitorId);
                     uint pvct, cur, max;
-                    if (GetVCPFeatureAndVCPFeatureReply(hPhys, VcpBrightness, out pvct, out cur, out max))
-                        actual = (int)cur;
+                    if (GetVCPFeatureAndVCPFeatureReply(hPhys, code, out pvct, out cur, out max))
+                    {
+                        RecordVcpMax(monitorId, code, max);
+                        actualPercent = RawToPercent(cur, max);
+                        readOk = true;
+                    }
+                    else
+                    {
+                        readErr = Marshal.GetLastWin32Error();
+                    }
                     MarkBusTransaction(monitorId);
                 });
             }
             catch
             {
+                readOk = false;
+            }
+
+            if (!readOk && !IsDdcProtocolError(readErr))
+            {
+                // Монитор не поддерживает чтение этого VCP (или не протокольный сбой) — не спамим повторами
                 return;
             }
 
-            if (actual >= 0 && Math.Abs(actual - expected) > 1)
+            if (!readOk && IsDdcProtocolError(readErr))
             {
-                Log(Lang.F("[{0}] Рассинхрон яркости (монитор {1}%, цель {2}%) — повторная отправка...",
-                    "[{0}] Brightness mismatch (monitor {1}%, expected {2}%) — re-applying...",
-                    monitorId, actual, expected));
-                ExecuteSetVcpWithRetry(monitorId, VcpBrightness, (uint)expected, true);
+                Log(Lang.F("[{0}] Сброс буфера DDC/CI после ошибки 0x{1:X8}...",
+                    "[{0}] Flushing DDC/CI buffer after 0x{1:X8}...", monitorId, readErr));
+                TryFlushDdcBuffer(monitorId);
+                try
+                {
+                    WithFreshMonitorById(monitorId, hPhys =>
+                    {
+                        RespectBusPause(monitorId);
+                        uint pvct, cur, max;
+                        if (GetVCPFeatureAndVCPFeatureReply(hPhys, code, out pvct, out cur, out max))
+                        {
+                            RecordVcpMax(monitorId, code, max);
+                            actualPercent = RawToPercent(cur, max);
+                            readOk = true;
+                        }
+                        MarkBusTransaction(monitorId);
+                    });
+                }
+                catch { readOk = false; }
+            }
+
+            if (!readOk || Math.Abs(actualPercent - expectedPercent) > 1)
+            {
+                string paramRu = (code == VcpContrast) ? "контраста" : "яркости";
+                string paramEn = (code == VcpContrast) ? "Contrast" : "Brightness";
+                Log(Lang.F("[{0}] Рассинхрон {1} (монитор {2}%, цель {3}%) — повторная отправка...",
+                    "[{0}] {1} mismatch (monitor {2}%, expected {3}%) — re-applying...",
+                    monitorId, Lang.S(paramRu, paramEn), readOk ? actualPercent.ToString() : "?", expectedPercent));
+                ExecuteSetVcpWithRetry(monitorId, code, expectedPercent, true);
             }
         }
 
-        private bool ExecuteSetVcpWithRetry(string monitorId, byte code, uint value, bool verify)
+        private bool ExecuteSetVcpWithRetry(string monitorId, byte code, int percentValue, bool verify)
         {
             string lastErr = "";
             for (int attempt = 1; attempt <= MaxRetries; attempt++)
             {
+                bool needBusFlush = false;
+                uint rawValue = PercentToRaw(monitorId, code, percentValue);
                 try
                 {
                     bool ok = false;
+                    int setErr = 0;
                     WithFreshMonitorById(monitorId, hPhys =>
                     {
                         RespectBusPause(monitorId);
-                        ok = SetVCPFeature(hPhys, code, value);
+                        ok = SetVCPFeature(hPhys, code, rawValue);
                         if (!ok)
                         {
-                            lastErr = FmtWin32Err(string.Format("[{0}] SetVCP(0x{1:X2}={2}, try {3})", monitorId, code, value, attempt));
+                            setErr = Marshal.GetLastWin32Error();
+                            lastErr = FmtWin32Err(string.Format("[{0}] SetVCP(0x{1:X2}={2}, try {3})", monitorId, code, rawValue, attempt));
+                            if (IsDdcProtocolError(setErr) || (setErr == 0x1F && attempt >= 2))
+                                needBusFlush = true;
                         }
                         MarkBusTransaction(monitorId);
                     });
 
                     if (ok && verify)
                     {
-                        Thread.Sleep(90);
+                        Thread.Sleep(110);
                         bool readOk = false;
                         uint actual = 0;
+                        uint readMax = 100;
+                        int readErr = 0;
                         WithFreshMonitorById(monitorId, hPhys =>
                         {
                             RespectBusPause(monitorId);
                             uint pvct, cur, max;
                             readOk = GetVCPFeatureAndVCPFeatureReply(hPhys, code, out pvct, out cur, out max);
-                            actual = cur;
+                            if (readOk)
+                            {
+                                RecordVcpMax(monitorId, code, max);
+                                actual = cur;
+                                readMax = max;
+                            }
+                            else
+                            {
+                                readErr = Marshal.GetLastWin32Error();
+                            }
                             MarkBusTransaction(monitorId);
                         });
 
-                        if (readOk && Math.Abs((int)actual - (int)value) > 1)
+                        if (!readOk && IsDdcProtocolError(readErr))
                         {
                             ok = false;
-                            lastErr = string.Format("[{0}] Verify VCP(0x{1:X2}): sent {2}, monitor reports {3} (try {4})",
-                                monitorId, code, value, actual, attempt);
+                            needBusFlush = true;
+                            lastErr = string.Format("[{0}] Verify VCP(0x{1:X2}) DDC error 0x{2:X8} (try {3})",
+                                monitorId, code, readErr, attempt);
+                        }
+                        else if (readOk)
+                        {
+                            uint expectedRaw = PercentToRaw(monitorId, code, percentValue);
+                            if (Math.Abs((int)actual - (int)expectedRaw) > 1)
+                            {
+                                ok = false;
+                                lastErr = string.Format("[{0}] Verify VCP(0x{1:X2}): sent {2}, monitor reports {3}/{4} (try {5})",
+                                    monitorId, code, expectedRaw, actual, readMax, attempt);
+                            }
                         }
                     }
 
@@ -470,6 +705,8 @@ namespace SunBright
                 Log("DDC retry " + attempt + "/" + MaxRetries + ": " + lastErr);
                 if (attempt < MaxRetries)
                 {
+                    if (needBusFlush)
+                        TryFlushDdcBuffer(monitorId);
                     int idx = Math.Min(attempt - 1, RetryDelaysMs.Length - 1);
                     Thread.Sleep(RetryDelaysMs[idx]);
                 }
@@ -492,14 +729,18 @@ namespace SunBright
 
         private void UpdateStatus(string monitorId, bool ok, string err)
         {
-            bool prevOk;
-            string prevErr;
-            bool hasPrev = _lastOkByMonitor.TryGetValue(monitorId, out prevOk);
-            _lastErrByMonitor.TryGetValue(monitorId, out prevErr);
+            bool changed;
+            lock (_sync)
+            {
+                bool prevOk;
+                string prevErr;
+                bool hasPrev = _lastOkByMonitor.TryGetValue(monitorId, out prevOk);
+                _lastErrByMonitor.TryGetValue(monitorId, out prevErr);
 
-            bool changed = !hasPrev || (prevOk != ok) || (!ok && prevErr != err);
-            _lastOkByMonitor[monitorId] = ok;
-            _lastErrByMonitor[monitorId] = err ?? "";
+                changed = !hasPrev || (prevOk != ok) || (!ok && prevErr != err);
+                _lastOkByMonitor[monitorId] = ok;
+                _lastErrByMonitor[monitorId] = err ?? "";
+            }
 
             if (changed)
             {
@@ -671,7 +912,7 @@ namespace SunBright
             AppendRegistryGpuInfo(sb);
             AppendDisplayConfigReport(sb);
 
-            lock (_sync)
+            lock (_busLock)
             {
                 var gdiMap = BuildGdiDisplayMetaMap();
                 sb.AppendLine();

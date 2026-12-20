@@ -29,7 +29,7 @@ namespace SunBright
         private void BuildUi()
         {
             Text = Lang.S("Настройки SunBright", "SunBright Settings");
-            Size = new Size(440, 544);
+            Size = new Size(480, 548);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -86,7 +86,7 @@ namespace SunBright
 
             _chkSchedule = new CheckBox
             {
-                Text = Lang.S("Включить автояркость по часам Windows", "Enable time-of-day brightness schedule"),
+                Text = Lang.S("Включить умное расписание по часам Windows", "Enable time-of-day brightness/contrast/gamma schedule"),
                 Location = new Point(16, 130),
                 AutoSize = true,
                 Font = new Font("Segoe UI Semibold", 9F)
@@ -108,7 +108,7 @@ namespace SunBright
 
             var lblTable = new Label
             {
-                Text = Lang.S("Контрольные точки расписания (ЧЧ:ММ и яркость 0..100%):", "Schedule points (HH:MM and brightness 0..100%):"),
+                Text = Lang.S("Точки расписания (Контраст и Гамма можно оставить пустыми):", "Schedule points (leave Contrast / Gamma empty to skip them):"),
                 Location = new Point(16, 208),
                 AutoSize = true
             };
@@ -116,7 +116,7 @@ namespace SunBright
             _grid = new DataGridView
             {
                 Location = new Point(16, 230),
-                Size = new Size(392, 188),
+                Size = new Size(432, 188),
                 AllowUserToResizeRows = false,
                 RowHeadersVisible = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
@@ -125,12 +125,14 @@ namespace SunBright
             };
             _grid.Columns.Add("Time", Lang.S("Время (ЧЧ:ММ)", "Time (HH:MM)"));
             _grid.Columns.Add("Brightness", Lang.S("Яркость (%)", "Brightness (%)"));
+            _grid.Columns.Add("Contrast", Lang.S("Контраст (%)", "Contrast (%)"));
+            _grid.Columns.Add("Gamma", Lang.S("Гамма (-50..50)", "Gamma (-50..50)"));
 
             var btnDefaultSched = new RoundedButton
             {
-                Text = Lang.S("График по умолчанию", "Default schedule"),
+                Text = Lang.S("По умолчанию", "Default"),
                 Location = new Point(16, 426),
-                Size = new Size(160, 30),
+                Size = new Size(134, 30),
                 CornerRadius = 8
             };
             btnDefaultSched.Click += delegate
@@ -138,11 +140,23 @@ namespace SunBright
                 FillGrid(AppConfig.CreateDefaultSchedule());
             };
 
+            var btnNightSched = new RoundedButton
+            {
+                Text = Lang.S("☾ Ночной профиль", "☾ Night profile"),
+                Location = new Point(156, 426),
+                Size = new Size(156, 30),
+                CornerRadius = 8
+            };
+            btnNightSched.Click += delegate
+            {
+                FillGrid(AppConfig.CreateNightComfortSchedule());
+            };
+
             var btnRemoveRow = new RoundedButton
             {
                 Text = Lang.S("Удалить строку", "Remove row"),
-                Location = new Point(184, 426),
-                Size = new Size(120, 30),
+                Location = new Point(318, 426),
+                Size = new Size(130, 30),
                 CornerRadius = 8
             };
             btnRemoveRow.Click += delegate
@@ -154,7 +168,7 @@ namespace SunBright
             var btnOk = new RoundedButton
             {
                 Text = Lang.S("Сохранить", "Save"),
-                Location = new Point(222, 468),
+                Location = new Point(262, 468),
                 Size = new Size(92, 32),
                 Tone = ButtonTone.Accent,
                 CornerRadius = 8
@@ -164,7 +178,7 @@ namespace SunBright
             var btnCancel = new RoundedButton
             {
                 Text = Lang.S("Отмена", "Cancel"),
-                Location = new Point(320, 468),
+                Location = new Point(360, 468),
                 Size = new Size(88, 32),
                 CornerRadius = 8,
                 DialogResult = DialogResult.Cancel
@@ -185,6 +199,7 @@ namespace SunBright
             Controls.Add(lblTable);
             Controls.Add(_grid);
             Controls.Add(btnDefaultSched);
+            Controls.Add(btnNightSched);
             Controls.Add(btnRemoveRow);
             Controls.Add(btnOk);
             Controls.Add(btnCancel);
@@ -249,7 +264,11 @@ namespace SunBright
             _grid.Rows.Clear();
             foreach (var p in points)
             {
-                _grid.Rows.Add(p.TimeText, p.Brightness.ToString(CultureInfo.InvariantCulture));
+                _grid.Rows.Add(
+                    p.TimeText,
+                    p.Brightness.ToString(CultureInfo.InvariantCulture),
+                    p.Contrast.HasValue ? p.Contrast.Value.ToString(CultureInfo.InvariantCulture) : "",
+                    p.VideoBrightness.HasValue ? p.VideoBrightness.Value.ToString(CultureInfo.InvariantCulture) : "");
             }
         }
 
@@ -261,7 +280,12 @@ namespace SunBright
                 if (row.IsNewRow) continue;
                 string timeStr = Convert.ToString(row.Cells[0].Value);
                 string brightStr = Convert.ToString(row.Cells[1].Value);
-                if (string.IsNullOrWhiteSpace(timeStr) && string.IsNullOrWhiteSpace(brightStr))
+                string contrastStr = Convert.ToString(row.Cells[2].Value);
+                string gammaStr = Convert.ToString(row.Cells[3].Value);
+                if (string.IsNullOrWhiteSpace(timeStr) &&
+                    string.IsNullOrWhiteSpace(brightStr) &&
+                    string.IsNullOrWhiteSpace(contrastStr) &&
+                    string.IsNullOrWhiteSpace(gammaStr))
                     continue;
 
                 int mins;
@@ -286,7 +310,45 @@ namespace SunBright
                     return;
                 }
 
-                newPoints.Add(new SchedulePoint { MinutesFromMidnight = mins, Brightness = b });
+                int? c = null;
+                if (!string.IsNullOrWhiteSpace(contrastStr))
+                {
+                    int parsedC;
+                    if (!int.TryParse(contrastStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedC) || parsedC < 0 || parsedC > 100)
+                    {
+                        MessageBox.Show(
+                            Lang.F("Контраст должен быть целым числом от 0 до 100 (строка '{0}').", "Contrast must be an integer from 0 to 100 (row '{0}').", timeStr),
+                            Lang.S("Ошибка", "Error"),
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+                    c = parsedC;
+                }
+
+                int? g = null;
+                if (!string.IsNullOrWhiteSpace(gammaStr))
+                {
+                    int parsedG;
+                    if (!int.TryParse(gammaStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedG) || parsedG < -50 || parsedG > 50)
+                    {
+                        MessageBox.Show(
+                            Lang.F("Гамма должна быть целым числом от -50 до 50 (строка '{0}').", "Gamma must be an integer from -50 to 50 (row '{0}').", timeStr),
+                            Lang.S("Ошибка", "Error"),
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+                    g = parsedG;
+                }
+
+                newPoints.Add(new SchedulePoint
+                {
+                    MinutesFromMidnight = mins,
+                    Brightness = b,
+                    Contrast = c,
+                    VideoBrightness = g
+                });
             }
 
             if (newPoints.Count == 0)

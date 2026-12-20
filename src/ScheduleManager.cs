@@ -11,6 +11,15 @@ namespace SunBright
     {
         public int MinutesFromMidnight { get; set; }
         public int Brightness { get; set; }
+        public int? Contrast { get; set; }
+        public int? VideoBrightness { get; set; }
+
+        public SchedulePoint()
+        {
+            Brightness = 80;
+            Contrast = null;
+            VideoBrightness = null;
+        }
 
         public string TimeText
         {
@@ -116,11 +125,24 @@ namespace SunBright
         {
             return new List<SchedulePoint>
             {
-                new SchedulePoint { MinutesFromMidnight = 6 * 60, Brightness = 10 },
-                new SchedulePoint { MinutesFromMidnight = 9 * 60, Brightness = 80 },
+                new SchedulePoint { MinutesFromMidnight = 6 * 60,  Brightness = 10 },
+                new SchedulePoint { MinutesFromMidnight = 9 * 60,  Brightness = 80 },
                 new SchedulePoint { MinutesFromMidnight = 18 * 60, Brightness = 80 },
                 new SchedulePoint { MinutesFromMidnight = 21 * 60, Brightness = 20 },
                 new SchedulePoint { MinutesFromMidnight = 22 * 60, Brightness = 10 },
+            };
+        }
+
+        public static List<SchedulePoint> CreateNightComfortSchedule()
+        {
+            return new List<SchedulePoint>
+            {
+                new SchedulePoint { MinutesFromMidnight = 0,       Brightness = 10, Contrast = 30, VideoBrightness = -14 },
+                new SchedulePoint { MinutesFromMidnight = 6 * 60,  Brightness = 10, Contrast = 30, VideoBrightness = -14 },
+                new SchedulePoint { MinutesFromMidnight = 9 * 60,  Brightness = 80, Contrast = 50, VideoBrightness = 0 },
+                new SchedulePoint { MinutesFromMidnight = 18 * 60, Brightness = 80, Contrast = 50, VideoBrightness = 0 },
+                new SchedulePoint { MinutesFromMidnight = 21 * 60, Brightness = 20, Contrast = 50, VideoBrightness = 0 },
+                new SchedulePoint { MinutesFromMidnight = 22 * 60, Brightness = 10, Contrast = 50, VideoBrightness = 0 },
             };
         }
 
@@ -319,10 +341,25 @@ namespace SunBright
                 sb.AppendLine(string.Format("mon.{0}.video={1}", kv.Key, Clamp(kv.Value.VideoBrightness, -50, 50)));
             }
 
-            sb.AppendLine("# Schedule points: point=HH:MM,Brightness(0-100)");
+            sb.AppendLine("# Schedule points: point=HH:MM,Brightness(0-100)[,Contrast(0-100),Gamma(-50..50)]");
             foreach (var p in Schedule)
             {
-                sb.AppendLine(string.Format("point={0},{1}", p.TimeText, Clamp(p.Brightness, 0, 100)));
+                if (!p.Contrast.HasValue && !p.VideoBrightness.HasValue)
+                {
+                    sb.AppendLine(string.Format("point={0},{1}",
+                        p.TimeText,
+                        Clamp(p.Brightness, 0, 100)));
+                }
+                else
+                {
+                    string cText = p.Contrast.HasValue ? Clamp(p.Contrast.Value, 0, 100).ToString(CultureInfo.InvariantCulture) : "";
+                    string gText = p.VideoBrightness.HasValue ? Clamp(p.VideoBrightness.Value, -50, 50).ToString(CultureInfo.InvariantCulture) : "";
+                    sb.AppendLine(string.Format("point={0},{1},{2},{3}",
+                        p.TimeText,
+                        Clamp(p.Brightness, 0, 100),
+                        cText,
+                        gText));
+                }
             }
 
             try
@@ -331,7 +368,22 @@ namespace SunBright
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir))
                     Directory.CreateDirectory(dir);
-                File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+
+                string tmpPath = path + ".tmp";
+                File.WriteAllText(tmpPath, sb.ToString(), Encoding.UTF8);
+                if (File.Exists(path))
+                {
+                    try { File.Replace(tmpPath, path, null); }
+                    catch
+                    {
+                        File.Copy(tmpPath, path, true);
+                        try { File.Delete(tmpPath); } catch { }
+                    }
+                }
+                else
+                {
+                    File.Move(tmpPath, path);
+                }
             }
             catch { }
         }
@@ -339,15 +391,34 @@ namespace SunBright
         private static SchedulePoint ParsePoint(string val)
         {
             var parts = val.Split(',');
-            if (parts.Length != 2) return null;
+            if (parts.Length < 2 || parts.Length > 4) return null;
             int mins;
             if (!SchedulePoint.TryParseTime(parts[0], out mins)) return null;
             int b;
             if (!int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out b)) return null;
+
+            int? c = null;
+            if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]))
+            {
+                int parsedC;
+                if (!int.TryParse(parts[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedC)) return null;
+                c = Clamp(parsedC, 0, 100);
+            }
+
+            int? v = null;
+            if (parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3]))
+            {
+                int parsedV;
+                if (!int.TryParse(parts[3].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedV)) return null;
+                v = Clamp(parsedV, -50, 50);
+            }
+
             return new SchedulePoint
             {
                 MinutesFromMidnight = mins,
-                Brightness = Clamp(b, 0, 100)
+                Brightness = Clamp(b, 0, 100),
+                Contrast = c,
+                VideoBrightness = v
             };
         }
 
@@ -372,13 +443,37 @@ namespace SunBright
         }
     }
 
+    public struct ScheduleTarget
+    {
+        public int Brightness;
+        public int? Contrast;
+        public int? VideoBrightness;
+    }
+
     public static class ScheduleCalculator
     {
-        public static int ComputeTargetBrightness(AppConfig cfg, DateTime localNow, out SchedulePoint nextPoint)
+        private static int LerpClamp(int a, int b, double t, int min, int max)
+        {
+            int r = (int)Math.Round(a + (b - a) * t);
+            if (r < min) return min;
+            if (r > max) return max;
+            return r;
+        }
+
+        private static int? LerpNullable(int? a, int? b, double t, int fallback, int min, int max)
+        {
+            if (!a.HasValue && !b.HasValue) return null;
+            int va = a.HasValue ? a.Value : fallback;
+            int vb = b.HasValue ? b.Value : fallback;
+            return LerpClamp(va, vb, t, min, max);
+        }
+
+        public static ScheduleTarget ComputeTarget(AppConfig cfg, DateTime localNow, out SchedulePoint nextPoint)
         {
             nextPoint = null;
+            var fallback = new ScheduleTarget { Brightness = 80, Contrast = null, VideoBrightness = null };
             if (cfg == null || cfg.Schedule == null || cfg.Schedule.Count == 0)
-                return 80;
+                return fallback;
 
             var pts = new List<SchedulePoint>(cfg.Schedule);
             pts.Sort();
@@ -386,7 +481,12 @@ namespace SunBright
             if (pts.Count == 1)
             {
                 nextPoint = pts[0];
-                return pts[0].Brightness;
+                return new ScheduleTarget
+                {
+                    Brightness = pts[0].Brightness,
+                    Contrast = pts[0].Contrast,
+                    VideoBrightness = pts[0].VideoBrightness
+                };
             }
 
             double nowMins = localNow.Hour * 60.0 + localNow.Minute + localNow.Second / 60.0;
@@ -429,20 +529,41 @@ namespace SunBright
             nextPoint = next;
 
             if (!cfg.SmoothTransitions)
-                return prev.Brightness;
+            {
+                return new ScheduleTarget
+                {
+                    Brightness = prev.Brightness,
+                    Contrast = prev.Contrast,
+                    VideoBrightness = prev.VideoBrightness
+                };
+            }
 
             double span = nextMins - prevMins;
-            if (span <= 0.001) return next.Brightness;
+            if (span <= 0.001)
+            {
+                return new ScheduleTarget
+                {
+                    Brightness = next.Brightness,
+                    Contrast = next.Contrast,
+                    VideoBrightness = next.VideoBrightness
+                };
+            }
 
             double t = (nowMins - prevMins) / span;
             if (t < 0) t = 0;
             if (t > 1) t = 1;
 
-            double interp = prev.Brightness + (next.Brightness - prev.Brightness) * t;
-            int result = (int)Math.Round(interp);
-            if (result < 0) result = 0;
-            if (result > 100) result = 100;
-            return result;
+            return new ScheduleTarget
+            {
+                Brightness = LerpClamp(prev.Brightness, next.Brightness, t, 0, 100),
+                Contrast = LerpNullable(prev.Contrast, next.Contrast, t, 50, 0, 100),
+                VideoBrightness = LerpNullable(prev.VideoBrightness, next.VideoBrightness, t, 0, -50, 50)
+            };
+        }
+
+        public static int ComputeTargetBrightness(AppConfig cfg, DateTime localNow, out SchedulePoint nextPoint)
+        {
+            return ComputeTarget(cfg, localNow, out nextPoint).Brightness;
         }
     }
 

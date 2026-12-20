@@ -26,6 +26,8 @@ namespace SunBright
             public bool ManualOverride;
             public int OverrideHour;
             public int LastAppliedScheduleBrightness = -1;
+            public int LastAppliedScheduleContrast = -1;
+            public int LastAppliedScheduleVideo = int.MinValue;
         }
 
         private sealed class TargetComboItem
@@ -72,6 +74,7 @@ namespace SunBright
 
         private RoundedButton _btnRescan;
         private RoundedButton _btnAutoResume;
+        private RoundedButton _btnNight;
         private RoundedButton _btnReset;
         private RoundedButton _btnLog;
         private RoundedButton _btnSettings;
@@ -272,20 +275,31 @@ namespace SunBright
             _schedPanel.Controls.Add(_lblScheduleInfo);
             _schedPanel.Controls.Add(_btnAutoResume);
 
+            _btnNight = new RoundedButton
+            {
+                Text = Lang.S("☾ Ночь", "☾ Night"),
+                Location = new Point(10, 326),
+                Size = new Size(74, 30),
+                CornerRadius = 8
+            };
+            _btnNight.Click += OnNightClicked;
+            _mainToolTip.SetToolTip(_btnNight, Lang.S("Ночной режим (0 / 30 / -14)", "Night mode (0 / 30 / -14)"));
+
             _btnReset = new RoundedButton
             {
-                Text = Lang.S("Сброс (80/50/0)", "Reset (80/50/0)"),
-                Location = new Point(10, 326),
-                Size = new Size(124, 30),
+                Text = Lang.S("Сброс", "Reset"),
+                Location = new Point(90, 326),
+                Size = new Size(66, 30),
                 CornerRadius = 8
             };
             _btnReset.Click += OnResetClicked;
+            _mainToolTip.SetToolTip(_btnReset, Lang.S("Сброс (80 / 50 / 0)", "Reset (80 / 50 / 0)"));
 
             _btnLog = new RoundedButton
             {
                 Text = Lang.S("Лог", "Log"),
-                Location = new Point(140, 326),
-                Size = new Size(64, 30),
+                Location = new Point(162, 326),
+                Size = new Size(52, 30),
                 CornerRadius = 8
             };
             _btnLog.Click += delegate { ShowLogWindow(false); };
@@ -293,8 +307,8 @@ namespace SunBright
             _btnSettings = new RoundedButton
             {
                 Text = Lang.S("Настройки...", "Settings..."),
-                Location = new Point(210, 326),
-                Size = new Size(120, 30),
+                Location = new Point(220, 326),
+                Size = new Size(110, 30),
                 Tone = ButtonTone.Accent,
                 CornerRadius = 8
             };
@@ -314,6 +328,7 @@ namespace SunBright
             Controls.Add(_monitorBar);
             Controls.Add(_slidersPanel);
             Controls.Add(_schedPanel);
+            Controls.Add(_btnNight);
             Controls.Add(_btnReset);
             Controls.Add(_btnLog);
             Controls.Add(_btnSettings);
@@ -506,12 +521,12 @@ namespace SunBright
             int sBottom = _slidersPanel.Bottom;
             if (pt.Y >= sTop && pt.Y <= sBottom)
             {
-                if (pt.X >= 120 && pt.X <= 220)
+                if (pt.X >= 118 && pt.X <= 222)
                 {
                     target = _tbContrast;
                     step = 5;
                 }
-                else if (pt.X >= 224 && pt.X <= 328)
+                else if (pt.X > 222 && pt.X <= 332)
                 {
                     target = _tbVideo;
                     step = 2;
@@ -553,7 +568,9 @@ namespace SunBright
                     Connected = snap.Connected,
                     ManualOverride = prev != null && prev.ManualOverride,
                     OverrideHour = prev != null ? prev.OverrideHour : -1,
-                    LastAppliedScheduleBrightness = prev != null ? prev.LastAppliedScheduleBrightness : -1
+                    LastAppliedScheduleBrightness = prev != null ? prev.LastAppliedScheduleBrightness : -1,
+                    LastAppliedScheduleContrast = prev != null ? prev.LastAppliedScheduleContrast : -1,
+                    LastAppliedScheduleVideo = prev != null ? prev.LastAppliedScheduleVideo : int.MinValue
                 };
                 _monitors.Add(entry);
             }
@@ -593,9 +610,10 @@ namespace SunBright
             _monitorBar.Visible = showBar;
             _slidersPanel.Location = new Point(10, 46 + targetOffset);
             _schedPanel.Location = new Point(10, 284 + targetOffset);
-            _btnReset.Location = new Point(10, 326 + targetOffset);
-            _btnLog.Location = new Point(140, 326 + targetOffset);
-            _btnSettings.Location = new Point(210, 326 + targetOffset);
+            _btnNight.Location = new Point(10, 326 + targetOffset);
+            _btnReset.Location = new Point(90, 326 + targetOffset);
+            _btnLog.Location = new Point(162, 326 + targetOffset);
+            _btnSettings.Location = new Point(220, 326 + targetOffset);
             _lblStatus.Location = new Point(10, 364 + targetOffset);
 
             int wantedHeight = 392 + targetOffset;
@@ -879,7 +897,7 @@ namespace SunBright
             UpdateTrayTooltip();
         }
 
-        private void EvaluateSchedule(bool forceApply)
+        private void EvaluateSchedule(bool forceApply, bool ignoreOverride = false)
         {
             if (!_config.ScheduleEnabled)
             {
@@ -895,17 +913,17 @@ namespace SunBright
 
             DateTime now = DateTime.Now;
             SchedulePoint nextPt;
-            int target = ScheduleCalculator.ComputeTargetBrightness(_config, now, out nextPt);
+            ScheduleTarget target = ScheduleCalculator.ComputeTarget(_config, now, out nextPt);
             bool anyApplied = false;
 
             foreach (var m in _monitors)
             {
-                if (m.ManualOverride && !forceApply)
+                if (m.ManualOverride && !ignoreOverride)
                 {
                     if (now.Hour != m.OverrideHour)
                     {
                         m.ManualOverride = false;
-                        AddLog("[" + m.FriendlyName + "] " + Lang.S("Ручная пауза автояркости снята по смене часа.", "Manual schedule pause cleared on hour change."));
+                        AddLog("[" + m.FriendlyName + "] " + Lang.S("Ручная пауза расписания снята по смене часа.", "Manual schedule pause cleared on hour change."));
                     }
                     else
                     {
@@ -913,28 +931,88 @@ namespace SunBright
                     }
                 }
 
-                if (forceApply || target != m.LastAppliedScheduleBrightness || m.Brightness != target)
+                var st = _config.GetOrCreateMonitorState(m.MonitorId);
+
+                if (forceApply || target.Brightness != m.LastAppliedScheduleBrightness || m.Brightness != target.Brightness)
                 {
-                    m.Brightness = target;
-                    var st = _config.GetOrCreateMonitorState(m.MonitorId);
-                    st.Brightness = target;
+                    m.Brightness = target.Brightness;
+                    st.Brightness = target.Brightness;
 
                     if (!_isDisplayOff || forceApply)
                     {
-                        m.LastAppliedScheduleBrightness = target;
-                        _ddc.EnqueueBrightness(m.MonitorId, target, true);
+                        m.LastAppliedScheduleBrightness = target.Brightness;
+                        _ddc.EnqueueBrightness(m.MonitorId, target.Brightness, true);
                         anyApplied = true;
                     }
+                }
+
+                if (target.Contrast.HasValue)
+                {
+                    int tc = target.Contrast.Value;
+                    if (forceApply || tc != m.LastAppliedScheduleContrast || m.Contrast != tc)
+                    {
+                        m.Contrast = tc;
+                        st.Contrast = tc;
+
+                        if (!_isDisplayOff || forceApply)
+                        {
+                            m.LastAppliedScheduleContrast = tc;
+                            _ddc.EnqueueContrast(m.MonitorId, tc, true);
+                            anyApplied = true;
+                        }
+                    }
+                }
+                else if (forceApply)
+                {
+                    // Если график не управляет контрастом — на пробуждении всё равно восстанавливаем текущий контраст
+                    _ddc.EnqueueContrast(m.MonitorId, m.Contrast, true);
+                }
+
+                if (target.VideoBrightness.HasValue)
+                {
+                    int tv = target.VideoBrightness.Value;
+                    if (forceApply || tv != m.LastAppliedScheduleVideo || m.VideoBrightness != tv)
+                    {
+                        m.VideoBrightness = tv;
+                        st.VideoBrightness = tv;
+
+                        if (!_isDisplayOff || forceApply)
+                        {
+                            m.LastAppliedScheduleVideo = tv;
+                            bool gOk = GammaController.ApplyVideoBrightness(m.GdiDeviceName, tv);
+                            if (!gOk)
+                                AddLog("[" + m.FriendlyName + "] " + Lang.F("Gamma SetDeviceGammaRamp вернул FALSE для {0}", "Gamma SetDeviceGammaRamp returned FALSE for {0}", tv));
+                            anyApplied = true;
+                        }
+                    }
+                }
+                else if (forceApply && m.VideoBrightness != 0)
+                {
+                    GammaController.ApplyVideoBrightness(m.GdiDeviceName, m.VideoBrightness);
                 }
             }
 
             if (anyApplied)
             {
-                _config.LastBrightness = target;
+                _config.LastBrightness = target.Brightness;
+                if (target.Contrast.HasValue) _config.LastContrast = target.Contrast.Value;
+                if (target.VideoBrightness.HasValue) _config.LastVideoBrightness = target.VideoBrightness.Value;
                 _config.Save();
-                AddLog(Lang.F("График: применена яркость {0}% (след. точка {1} -> {2}%)",
-                    "Schedule: applied brightness {0}% (next point {1} -> {2}%)",
-                    target, nextPt != null ? nextPt.TimeText : "?", nextPt != null ? nextPt.Brightness : target));
+
+                if (target.Contrast.HasValue || target.VideoBrightness.HasValue)
+                {
+                    string cStr = target.Contrast.HasValue ? target.Contrast.Value.ToString() + "%" : "-";
+                    string gStr = target.VideoBrightness.HasValue ? target.VideoBrightness.Value.ToString() : "-";
+                    AddLog(Lang.F("График: Я:{0}% К:{1} Г:{2} (след. {3})",
+                        "Schedule: B:{0}% C:{1} G:{2} (next {3})",
+                        target.Brightness, cStr, gStr, nextPt != null ? nextPt.TimeText : "?"));
+                }
+                else
+                {
+                    AddLog(Lang.F("График: применена яркость {0}% (след. точка {1} -> {2}%)",
+                        "Schedule: applied brightness {0}% (next point {1} -> {2}%)",
+                        target.Brightness, nextPt != null ? nextPt.TimeText : "?", nextPt != null ? nextPt.Brightness : target.Brightness));
+                }
             }
 
             SyncSlidersFromSelectedTarget();
@@ -946,13 +1024,15 @@ namespace SunBright
         {
             if (!_config.ScheduleEnabled)
             {
-                _lblScheduleInfo.Text = Lang.S("Автояркость выключена", "Auto brightness off");
+                _lblScheduleInfo.Text = Lang.S("Расписание выключено", "Schedule off");
                 _btnAutoResume.Visible = false;
                 return;
             }
 
             SchedulePoint nextPt;
-            int target = ScheduleCalculator.ComputeTargetBrightness(_config, DateTime.Now, out nextPt);
+            ScheduleTarget target = ScheduleCalculator.ComputeTarget(_config, DateTime.Now, out nextPt);
+            bool hasExtra = target.Contrast.HasValue || target.VideoBrightness.HasValue ||
+                            (nextPt != null && (nextPt.Contrast.HasValue || nextPt.VideoBrightness.HasValue));
 
             bool anyOverride = false;
             foreach (var m in GetTargetMonitors())
@@ -962,13 +1042,36 @@ namespace SunBright
 
             if (anyOverride)
             {
-                _lblScheduleInfo.Text = Lang.F("Вручную (график: {0}%)", "Manual (schedule: {0}%)", target);
+                if (hasExtra)
+                {
+                    string tc = target.Contrast.HasValue ? target.Contrast.Value.ToString() : "-";
+                    string tv = target.VideoBrightness.HasValue ? target.VideoBrightness.Value.ToString() : "-";
+                    _lblScheduleInfo.Text = Lang.F("Вручную (график: {0}/{1}/{2})", "Manual (sched: {0}/{1}/{2})",
+                        target.Brightness, tc, tv);
+                }
+                else
+                {
+                    _lblScheduleInfo.Text = Lang.F("Вручную (график: {0}%)", "Manual (schedule: {0}%)", target.Brightness);
+                }
                 _btnAutoResume.Visible = true;
             }
             else
             {
-                string nextDesc = nextPt != null ? Lang.F("→ {0}% к {1}", "→ {0}% at {1}", nextPt.Brightness, nextPt.TimeText) : "";
-                _lblScheduleInfo.Text = Lang.F("Авто: {0}%  {1}", "Auto: {0}%  {1}", target, nextDesc);
+                string nextDesc = "";
+                if (nextPt != null)
+                {
+                    if (hasExtra)
+                    {
+                        string nc = nextPt.Contrast.HasValue ? nextPt.Contrast.Value.ToString() : "-";
+                        string nv = nextPt.VideoBrightness.HasValue ? nextPt.VideoBrightness.Value.ToString() : "-";
+                        nextDesc = Lang.F("→ {0}/{1}/{2} ({3})", "→ {0}/{1}/{2} ({3})", nextPt.Brightness, nc, nv, nextPt.TimeText);
+                    }
+                    else
+                    {
+                        nextDesc = Lang.F("→ {0}% к {1}", "→ {0}% at {1}", nextPt.Brightness, nextPt.TimeText);
+                    }
+                }
+                _lblScheduleInfo.Text = Lang.F("Авто: {0}% {1}", "Auto: {0}% {1}", target.Brightness, nextDesc);
                 _btnAutoResume.Visible = false;
             }
         }
@@ -1005,9 +1108,15 @@ namespace SunBright
             _lblContrastVal.Text = val.ToString();
             if (_suppressSliderEvents) return;
 
+            int curHour = DateTime.Now.Hour;
             foreach (var m in GetTargetMonitors())
             {
                 m.Contrast = val;
+                if (_config.ScheduleEnabled)
+                {
+                    m.ManualOverride = true;
+                    m.OverrideHour = curHour;
+                }
                 var st = _config.GetOrCreateMonitorState(m.MonitorId);
                 st.Contrast = val;
                 _ddc.EnqueueContrast(m.MonitorId, val);
@@ -1015,6 +1124,7 @@ namespace SunBright
 
             _config.LastContrast = val;
             _config.Save();
+            UpdateScheduleLabel();
             UpdateTrayTooltip();
         }
 
@@ -1024,9 +1134,15 @@ namespace SunBright
             _lblVideoVal.Text = val.ToString();
             if (_suppressSliderEvents) return;
 
+            int curHour = DateTime.Now.Hour;
             foreach (var m in GetTargetMonitors())
             {
                 m.VideoBrightness = val;
+                if (_config.ScheduleEnabled)
+                {
+                    m.ManualOverride = true;
+                    m.OverrideHour = curHour;
+                }
                 var st = _config.GetOrCreateMonitorState(m.MonitorId);
                 st.VideoBrightness = val;
                 bool ok = GammaController.ApplyVideoBrightness(m.GdiDeviceName, val);
@@ -1035,48 +1151,64 @@ namespace SunBright
 
             _config.LastVideoBrightness = val;
             _config.Save();
+            UpdateScheduleLabel();
             UpdateTrayTooltip();
         }
 
-        private void OnResetClicked(object sender, EventArgs e)
+        private void ApplyPresetValues(int brightness, int contrast, int videoGamma, string logRu, string logEn)
         {
             _suppressSliderEvents = true;
             try
             {
-                _tbBrightness.Value = 80;
-                _tbContrast.Value = 50;
-                _tbVideo.Value = 0;
-                _lblBrightnessVal.Text = "80";
-                _lblContrastVal.Text = "50";
-                _lblVideoVal.Text = "0";
+                _tbBrightness.Value = brightness;
+                _tbContrast.Value = contrast;
+                _tbVideo.Value = videoGamma;
+                _lblBrightnessVal.Text = brightness.ToString();
+                _lblContrastVal.Text = contrast.ToString();
+                _lblVideoVal.Text = videoGamma.ToString();
             }
             finally { _suppressSliderEvents = false; }
 
+            int curHour = DateTime.Now.Hour;
             foreach (var m in GetTargetMonitors())
             {
-                m.ManualOverride = false;
-                m.Brightness = 80;
-                m.Contrast = 50;
-                m.VideoBrightness = 0;
+                if (_config.ScheduleEnabled)
+                {
+                    m.ManualOverride = true;
+                    m.OverrideHour = curHour;
+                }
+                m.Brightness = brightness;
+                m.Contrast = contrast;
+                m.VideoBrightness = videoGamma;
 
                 var st = _config.GetOrCreateMonitorState(m.MonitorId);
-                st.Brightness = 80;
-                st.Contrast = 50;
-                st.VideoBrightness = 0;
+                st.Brightness = brightness;
+                st.Contrast = contrast;
+                st.VideoBrightness = videoGamma;
 
-                GammaController.ApplyVideoBrightness(m.GdiDeviceName, 0);
-                _ddc.EnqueueBrightness(m.MonitorId, 80);
-                _ddc.EnqueueContrast(m.MonitorId, 50);
+                GammaController.ApplyVideoBrightness(m.GdiDeviceName, videoGamma);
+                _ddc.EnqueueBrightness(m.MonitorId, brightness, true);
+                _ddc.EnqueueContrast(m.MonitorId, contrast, true);
             }
 
-            _config.LastBrightness = 80;
-            _config.LastContrast = 50;
-            _config.LastVideoBrightness = 0;
+            _config.LastBrightness = brightness;
+            _config.LastContrast = contrast;
+            _config.LastVideoBrightness = videoGamma;
             _config.Save();
 
             UpdateScheduleLabel();
             UpdateTrayTooltip();
-            AddLog(Lang.S("Сброс настроек: 80 / 50 / 0.", "Reset values: 80 / 50 / 0."));
+            AddLog(Lang.S(logRu, logEn));
+        }
+
+        private void OnNightClicked(object sender, EventArgs e)
+        {
+            ApplyPresetValues(0, 30, -14, "Ночной режим: 0 / 30 / -14.", "Night mode: 0 / 30 / -14.");
+        }
+
+        private void OnResetClicked(object sender, EventArgs e)
+        {
+            ApplyPresetValues(80, 50, 0, "Сброс настроек: 80 / 50 / 0.", "Reset values: 80 / 50 / 0.");
         }
 
         private void ApplyThemeToUi()
@@ -1115,6 +1247,7 @@ namespace SunBright
             _lblScheduleInfo.BackColor = Theme.SubCardBg;
 
             _btnAutoResume.Invalidate();
+            _btnNight.Invalidate();
             _btnReset.Invalidate();
             _btnLog.Invalidate();
             _btnSettings.Invalidate();
@@ -1140,10 +1273,13 @@ namespace SunBright
             _lblContrastCaption.Text = Lang.S("Контраст", "Contrast");
             _lblVideoCaption.Text = Lang.S("Гамма видео", "Video Gamma");
             _btnAutoResume.Text = Lang.S("Авто", "Auto");
-            _btnReset.Text = Lang.S("Сброс (80/50/0)", "Reset (80/50/0)");
+            _btnNight.Text = Lang.S("☾ Ночь", "☾ Night");
+            _btnReset.Text = Lang.S("Сброс", "Reset");
             _btnLog.Text = Lang.S("Лог", "Log");
             _btnSettings.Text = Lang.S("Настройки...", "Settings...");
             _mainToolTip.SetToolTip(_btnRescan, Lang.S("Перечитать мониторы и значения (DDC/CI)", "Rescan monitors and values (DDC/CI)"));
+            _mainToolTip.SetToolTip(_btnNight, Lang.S("Ночной режим (0 / 30 / -14)", "Night mode (0 / 30 / -14)"));
+            _mainToolTip.SetToolTip(_btnReset, Lang.S("Сброс (80 / 50 / 0)", "Reset (80 / 50 / 0)"));
 
             _menuAutoItem.Text = Lang.S("Автояркость по расписанию", "Auto brightness schedule");
             _menuApplyNow.Text = Lang.S("Применить график сейчас", "Apply schedule now");
@@ -1502,16 +1638,18 @@ namespace SunBright
             if (_isDisplayOff || _monitors.Count == 0) return;
 
             SchedulePoint nextPt;
-            int schedTarget = _config.ScheduleEnabled
-                ? ScheduleCalculator.ComputeTargetBrightness(_config, DateTime.Now, out nextPt)
-                : -1;
+            bool hasSched = _config.ScheduleEnabled;
+            ScheduleTarget schedTarget = hasSched
+                ? ScheduleCalculator.ComputeTarget(_config, DateTime.Now, out nextPt)
+                : new ScheduleTarget();
 
             foreach (var m in _monitors)
             {
-                int expected = (_config.ScheduleEnabled && !m.ManualOverride && schedTarget >= 0)
-                    ? schedTarget
-                    : m.Brightness;
-                _ddc.EnqueueVerifyBrightness(m.MonitorId, expected);
+                bool useSched = hasSched && !m.ManualOverride;
+                int expectedB = useSched ? schedTarget.Brightness : m.Brightness;
+                int expectedC = (useSched && schedTarget.Contrast.HasValue) ? schedTarget.Contrast.Value : m.Contrast;
+                _ddc.EnqueueVerifyBrightness(m.MonitorId, expectedB);
+                _ddc.EnqueueVerifyContrast(m.MonitorId, expectedC);
             }
         }
 
@@ -1546,22 +1684,29 @@ namespace SunBright
             }
 
             AddLog(Lang.S("Восстановление яркости/гаммы после пробуждения...", "Restoring brightness/gamma after wake..."));
-            foreach (var m in _monitors)
-            {
-                if (m.VideoBrightness != 0)
-                    GammaController.ApplyVideoBrightness(m.GdiDeviceName, m.VideoBrightness);
-            }
-
             if (_config.ScheduleEnabled)
-                EvaluateSchedule(true);
+            {
+                EvaluateSchedule(true, false);
+                foreach (var m in _monitors)
+                {
+                    if (m.ManualOverride)
+                    {
+                        GammaController.ApplyVideoBrightness(m.GdiDeviceName, m.VideoBrightness);
+                        _ddc.EnqueueBrightness(m.MonitorId, m.Brightness, true);
+                        _ddc.EnqueueContrast(m.MonitorId, m.Contrast, true);
+                    }
+                }
+            }
             else
             {
                 foreach (var m in _monitors)
+                {
+                    if (m.VideoBrightness != 0)
+                        GammaController.ApplyVideoBrightness(m.GdiDeviceName, m.VideoBrightness);
                     _ddc.EnqueueBrightness(m.MonitorId, m.Brightness, true);
+                    _ddc.EnqueueContrast(m.MonitorId, m.Contrast, true);
+                }
             }
-
-            foreach (var m in _monitors)
-                _ddc.EnqueueContrast(m.MonitorId, m.Contrast);
 
             SyncSlidersFromSelectedTarget();
             UpdateTrayTooltip();
@@ -1637,6 +1782,11 @@ namespace SunBright
 
         private void ExitApp()
         {
+            foreach (var m in _monitors)
+            {
+                if (m.VideoBrightness != 0)
+                    GammaController.ApplyVideoBrightness(m.GdiDeviceName, 0);
+            }
             _trayIcon.Visible = false;
             Application.Exit();
         }
